@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>CoreWall — Prototype</title>
+<style>
+  :root {
+    --bg: #0b0f1a;
+    --panel: #121828;
+    --panel-2: #1a2236;
+    --text: #e6ecff;
+    --muted: #8892b0;
+    --accent: #00d4ff;
+    --accent-2: #ffd166;
+    --danger: #ff4d6d;
+    --good: #7bd389;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* Top HUD */
+  #hud {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid #212943;
+    font-size: 14px;
+    gap: 8px;
+  }
+  .stat {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--panel-2);
+    padding: 6px 10px;
+    border-radius: 8px;
+    white-space: nowrap;
+  }
+  .stat .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .stat .value { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .dot.core { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .dot.res  { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
+  .dot.wave { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+
+  /* Canvas stage */
+  #stage {
+    flex: 1;
+    position: relative;
+    background: radial-gradient(ellipse at center, #131a2e 0%, #070a14 100%);
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  /* Bottom toolbar */
+  #toolbar {
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+    background: var(--panel);
+    border-top: 1px solid #212943;
+  }
+  .tool {
+    flex: 1;
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 12px 8px;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .tool small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .tool.active {
+    background: linear-gradient(180deg, #1f2d4d, #182541);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .tool:disabled { opacity: 0.4; }
+
+  /* Overlay screens */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(7, 10, 20, 0.85);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    text-align: center;
+    z-index: 10;
+    backdrop-filter: blur(4px);
+  }
+  .overlay h1 {
+    font-size: 32px;
+    margin: 0 0 6px;
+    letter-spacing: 0.04em;
+  }
+  .overlay h1 .hl { color: var(--accent); }
+  .overlay p {
+    color: var(--muted);
+    max-width: 360px;
+    line-height: 1.5;
+    margin: 6px 0;
+  }
+  .overlay button {
+    margin-top: 18px;
+    background: var(--accent);
+    color: #001018;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 24px;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .overlay.hidden { display: none; }
+
+  .hint {
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 8px;
+  }
+
+  /* Flash animation for damage */
+  @keyframes flash { 0% { background: rgba(255,77,109,0.25); } 100% { background: transparent; } }
+  #stage.hit::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    animation: flash 0.3s ease-out;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud">
+    <div class="stat"><span class="dot core"></span><div><div class="label">Core</div><div class="value" id="coreHp">500</div></div></div>
+    <div class="stat"><span class="dot res"></span><div><div class="label">Resources</div><div class="value" id="resources">30</div></div></div>
+    <div class="stat"><span class="dot wave"></span><div><div class="label">Wave</div><div class="value" id="wave">1</div></div></div>
+  </div>
+
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+
+    <div class="overlay" id="startScreen">
+      <h1>Core<span class="hl">Wall</span></h1>
+      <p>Mine crystals. Build walls. Protect the core.</p>
+      <p class="hint">
+        Tap crystals to mine (+5 per tap).<br>
+        Tap empty cells to build walls (−10).<br>
+        Tap damaged walls to repair (−5).<br>
+        Build an <strong>Auto-Miner</strong> on a crystal (−40) for passive income.
+      </p>
+      <button id="startBtn">Start</button>
+    </div>
+
+    <div class="overlay hidden" id="endScreen">
+      <h1>Core <span class="hl" style="color: var(--danger)">Breached</span></h1>
+      <p>You survived <span id="finalWave">1</span> waves.</p>
+      <button id="restartBtn">Retry</button>
+    </div>
+  </div>
+
+  <div id="toolbar">
+    <button class="tool active" data-mode="auto">Smart Tap<small>Context action</small></button>
+    <button class="tool" data-mode="build">Build Wall<small>−10 res</small></button>
+    <button class="tool" data-mode="miner">Auto-Miner<small>−40 res</small></button>
+    <button class="tool" data-mode="mine">Mine<small>+5 / tap</small></button>
+    <button class="tool" data-mode="repair">Repair<small>−5 res</small></button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // --- Config ---
+  const GRID_COLS = 21;
+  const GRID_ROWS = 21;
+  const CORE_SIZE = 3; // 3x3 core in center
+  const START_RESOURCES = 30;
+  const CORE_MAX_HP = 500;
+  const WALL_MAX_HP = 60;
+  const WALL_COST = 10;
+  const REPAIR_COST = 5;
+  const REPAIR_AMOUNT = 30;
+  const MINE_GAIN = 5;
+  const NODE_MAX = 20; // clicks per resource node
+  const NODE_COUNT = 14;
+  const WAVE_DURATION = 20; // seconds per wave
+  const ENEMY_SPEED = 1.8; // cells per second (rocket)
+  const LAUNCHER_INITIAL = 4;
+  const LAUNCHER_PER_WAVE = 1;
+  const LAUNCHER_MAX = 14;
+  const LAUNCHER_FIRE_BASE = 4.0; // seconds between shots at wave 1
+  const LAUNCHER_FIRE_MIN = 0.65;
+  const ENEMY_DAMAGE_WALL = 40;
+  const ENEMY_DAMAGE_CORE = 25;
+  const MINER_COST = 40;
+  const MINER_HP = 50;
+  const MINER_ORE_RATE = 0.4; // ore units consumed per second
+  const MINER_GAIN_PER_ORE = MINE_GAIN; // resources produced per ore unit consumed
+
+  // --- DOM ---
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const stage = document.getElementById('stage');
+  const hudCore = document.getElementById('coreHp');
+  const hudRes = document.getElementById('resources');
+  const hudWave = document.getElementById('wave');
+  const startScreen = document.getElementById('startScreen');
+  const endScreen = document.getElementById('endScreen');
+  const finalWave = document.getElementById('finalWave');
+  const tools = document.querySelectorAll('.tool');
+
+  // --- State ---
+  let cellSize = 20;
+  let offsetX = 0;
+  let offsetY = 0;
+  let grid; // 2D array of cells { type, hp, maxHp, ore }
+  let enemies = [];
+  let particles = [];
+  let launchers = [];
+  let resources = START_RESOURCES;
+  let coreHp = CORE_MAX_HP;
+  let wave = 1;
+  let waveTime = 0;
+  let mode = 'auto';
+  let running = false;
+  let lastTs = 0;
+  const coreCenter = { x: (GRID_COLS - 1) / 2, y: (GRID_ROWS - 1) / 2 };
+
+  // Cell types
+  const EMPTY = 0;
+  const WALL = 1;
+  const CORE = 2;
+  const NODE = 3;
+  const MINER = 4;
+
+  // --- Init ---
+  function resize() {
+    const rect = stage.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Fit grid into stage with padding
+    const pad = 8;
+    cellSize = Math.floor(Math.min((rect.width - pad * 2) / GRID_COLS, (rect.height - pad * 2) / GRID_ROWS));
+    offsetX = Math.floor((rect.width - cellSize * GRID_COLS) / 2);
+    offsetY = Math.floor((rect.height - cellSize * GRID_ROWS) / 2);
+  }
+  window.addEventListener('resize', resize);
+
+  function newGrid() {
+    grid = [];
+    for (let y = 0; y < GRID_ROWS; y++) {
+      const row = [];
+      for (let x = 0; x < GRID_COLS; x++) {
+        row.push({ type: EMPTY, hp: 0, maxHp: 0, ore: 0, hitFlash: 0 });
+      }
+      grid.push(row);
+    }
+
+    // Place core (CORE_SIZE x CORE_SIZE centered)
+    const start = Math.floor((GRID_COLS - CORE_SIZE) / 2);
+    for (let y = start; y < start + CORE_SIZE; y++) {
+      for (let x = start; x < start + CORE_SIZE; x++) {
+        grid[y][x].type = CORE;
+      }
+    }
+
+    // Place resource nodes (not too close to core, not overlapping)
+    let placed = 0;
+    let tries = 0;
+    while (placed < NODE_COUNT && tries < 500) {
+      tries++;
+      const x = 1 + Math.floor(Math.random() * (GRID_COLS - 2));
+      const y = 1 + Math.floor(Math.random() * (GRID_ROWS - 2));
+      const dx = x - coreCenter.x;
+      const dy = y - coreCenter.y;
+      if (Math.hypot(dx, dy) < 4) continue; // keep clear around core
+      if (grid[y][x].type !== EMPTY) continue;
+      grid[y][x].type = NODE;
+      grid[y][x].ore = NODE_MAX;
+      placed++;
+    }
+  }
+
+  function reset() {
+    newGrid();
+    enemies = [];
+    particles = [];
+    resources = START_RESOURCES;
+    coreHp = CORE_MAX_HP;
+    wave = 1;
+    waveTime = 0;
+    initLaunchers();
+    updateHUD();
+  }
+
+  // --- Input ---
+  function canvasToCell(cx, cy) {
+    const rect = canvas.getBoundingClientRect();
+    const x = cx - rect.left - offsetX;
+    const y = cy - rect.top - offsetY;
+    const gx = Math.floor(x / cellSize);
+    const gy = Math.floor(y / cellSize);
+    if (gx < 0 || gy < 0 || gx >= GRID_COLS || gy >= GRID_ROWS) return null;
+    return { x: gx, y: gy };
+  }
+
+  function handleTap(cx, cy) {
+    if (!running) return;
+    const c = canvasToCell(cx, cy);
+    if (!c) return;
+    const cell = grid[c.y][c.x];
+    let action = mode;
+    if (mode === 'auto') {
+      if (cell.type === NODE) action = 'mine';
+      else if (cell.type === EMPTY) action = 'build';
+      else if (cell.type === WALL) action = 'repair';
+      else return;
+    }
+
+    if (action === 'mine' && cell.type === NODE) {
+      cell.ore -= 1;
+      resources += MINE_GAIN;
+      spawnParticles(c.x, c.y, '#ffd166', 6);
+      if (cell.ore <= 0) {
+        cell.type = EMPTY;
+        cell.ore = 0;
+      }
+    } else if (action === 'build' && cell.type === EMPTY) {
+      if (resources >= WALL_COST) {
+        resources -= WALL_COST;
+        cell.type = WALL;
+        cell.hp = WALL_MAX_HP;
+        cell.maxHp = WALL_MAX_HP;
+        spawnParticles(c.x, c.y, '#8892b0', 4);
+      }
+    } else if (action === 'miner' && cell.type === NODE) {
+      // Build an auto-miner on top of an existing crystal node
+      if (resources >= MINER_COST) {
+        resources -= MINER_COST;
+        cell.type = MINER;
+        cell.hp = MINER_HP;
+        cell.maxHp = MINER_HP;
+        cell.mineTimer = 0;
+        spawnParticles(c.x, c.y, '#ffd166', 10);
+        spawnParticles(c.x, c.y, '#7bd389', 6);
+      }
+    } else if (action === 'repair' && cell.type === WALL) {
+      if (resources >= REPAIR_COST && cell.hp < cell.maxHp) {
+        resources -= REPAIR_COST;
+        cell.hp = Math.min(cell.maxHp, cell.hp + REPAIR_AMOUNT);
+        spawnParticles(c.x, c.y, '#7bd389', 4);
+      }
+    }
+    updateHUD();
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    handleTap(e.clientX, e.clientY);
+  });
+
+  tools.forEach(btn => {
+    btn.addEventListener('click', () => {
+      mode = btn.dataset.mode;
+      tools.forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.getElementById('startBtn').addEventListener('click', () => {
+    startScreen.classList.add('hidden');
+    startGame();
+  });
+  document.getElementById('restartBtn').addEventListener('click', () => {
+    endScreen.classList.add('hidden');
+    startGame();
+  });
+
+  // --- Launchers ---
+  function pickTarget() {
+    // Collect all active miner positions
+    const miners = [];
+    for (let gy = 0; gy < GRID_ROWS; gy++) {
+      for (let gx = 0; gx < GRID_COLS; gx++) {
+        if (grid[gy][gx].type === MINER) miners.push({ x: gx + 0.5, y: gy + 0.5 });
+      }
+    }
+    // 45% chance to target a miner if any exist
+    if (miners.length > 0 && Math.random() < 0.45) {
+      const m = miners[Math.floor(Math.random() * miners.length)];
+      return { x: m.x, y: m.y, isMiner: true };
+    }
+    return {
+      x: coreCenter.x + (Math.random() - 0.5) * 2,
+      y: coreCenter.y + (Math.random() - 0.5) * 2,
+      isMiner: false,
+    };
+  }
+
+  function addLauncher() {
+    if (launchers.length >= LAUNCHER_MAX) return;
+    const side = Math.floor(Math.random() * 4);
+    let gx, gy;
+    if (side === 0)      { gx = 1 + Math.floor(Math.random() * (GRID_COLS - 2)); gy = -0.5; }
+    else if (side === 1) { gx = GRID_COLS - 0.5; gy = 1 + Math.floor(Math.random() * (GRID_ROWS - 2)); }
+    else if (side === 2) { gx = 1 + Math.floor(Math.random() * (GRID_COLS - 2)); gy = GRID_ROWS - 0.5; }
+    else                 { gx = -0.5; gy = 1 + Math.floor(Math.random() * (GRID_ROWS - 2)); }
+    const angle = Math.atan2(coreCenter.y - gy, coreCenter.x - gx);
+    // Stagger initial fire timers so they don't all shoot at once
+    launchers.push({ gx, gy, side, angle, fireTimer: Math.random() * LAUNCHER_FIRE_BASE });
+  }
+
+  function initLaunchers() {
+    launchers = [];
+    for (let i = 0; i < LAUNCHER_INITIAL; i++) addLauncher();
+  }
+
+  function launcherFireInterval() {
+    return Math.max(LAUNCHER_FIRE_MIN, LAUNCHER_FIRE_BASE * Math.pow(0.88, wave - 1));
+  }
+
+  function fireFromLauncher(l) {
+    const target = pickTarget();
+    const dx = target.x - l.gx;
+    const dy = target.y - l.gy;
+    const dist = Math.hypot(dx, dy) || 1;
+    enemies.push({
+      x: l.gx, y: l.gy,
+      vx: dx / dist * ENEMY_SPEED,
+      vy: dy / dist * ENEMY_SPEED,
+      angle: Math.atan2(dy, dx),
+      alive: true,
+      isMiner: target.isMiner, // orange tint if targeting a miner
+    });
+  }
+
+  function updateLaunchers(dt) {
+    const interval = launcherFireInterval();
+    for (const l of launchers) {
+      l.fireTimer -= dt;
+      if (l.fireTimer <= 0) {
+        fireFromLauncher(l);
+        l.fireTimer = interval * (0.75 + Math.random() * 0.5);
+      }
+    }
+  }
+
+  // --- Enemies ---
+
+  function updateEnemies(dt) {
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+
+      // Check collision with any wall/core cell
+      const gx = Math.floor(e.x);
+      const gy = Math.floor(e.y);
+      if (gx < 0 || gy < 0 || gx >= GRID_COLS || gy >= GRID_ROWS) continue;
+      const cell = grid[gy][gx];
+      if (cell.type === WALL) {
+        cell.hp -= ENEMY_DAMAGE_WALL;
+        cell.hitFlash = 0.25;
+        spawnParticles(gx, gy, '#ff4d6d', 10);
+        e.alive = false;
+        if (cell.hp <= 0) {
+          cell.type = EMPTY;
+          cell.hp = 0;
+          spawnParticles(gx, gy, '#8892b0', 16);
+        }
+      } else if (cell.type === MINER) {
+        // Rocket destroys the miner but also takes itself out
+        cell.hp -= ENEMY_DAMAGE_WALL;
+        cell.hitFlash = 0.25;
+        spawnParticles(gx, gy, '#ff4d6d', 8);
+        spawnParticles(gx, gy, '#ffd166', 8);
+        e.alive = false;
+        if (cell.hp <= 0) {
+          // Miner is destroyed; the underlying ore is gone too
+          cell.type = EMPTY;
+          cell.hp = 0;
+          cell.ore = 0;
+        }
+      } else if (cell.type === CORE) {
+        coreHp -= ENEMY_DAMAGE_CORE;
+        spawnParticles(gx, gy, '#00d4ff', 14);
+        stage.classList.add('hit');
+        setTimeout(() => stage.classList.remove('hit'), 300);
+        e.alive = false;
+        if (coreHp <= 0) {
+          coreHp = 0;
+          gameOver();
+        }
+      }
+    }
+    enemies = enemies.filter(e => e.alive);
+  }
+
+  // --- Particles ---
+  function spawnParticles(gx, gy, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 1 + Math.random() * 3;
+      particles.push({
+        x: gx + 0.5,
+        y: gy + 0.5,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s,
+        life: 0.4 + Math.random() * 0.3,
+        age: 0,
+        color
+      });
+    }
+  }
+  function updateParticles(dt) {
+    for (const p of particles) {
+      p.age += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.9;
+      p.vy *= 0.9;
+    }
+    particles = particles.filter(p => p.age < p.life);
+  }
+
+  // --- Auto-Miners ---
+  function updateMiners(dt) {
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        const cell = grid[y][x];
+        if (cell.type !== MINER) continue;
+        if (cell.ore <= 0) {
+          // Ore exhausted — miner shuts down, cell becomes empty
+          cell.type = EMPTY;
+          continue;
+        }
+        cell.mineTimer = (cell.mineTimer || 0) + dt;
+        const consumed = cell.mineTimer * MINER_ORE_RATE;
+        if (consumed >= 1) {
+          // Consume one ore unit and generate resources
+          const units = Math.floor(consumed);
+          cell.ore = Math.max(0, cell.ore - units);
+          resources += units * MINER_GAIN_PER_ORE;
+          cell.mineTimer -= units / MINER_ORE_RATE;
+          // Occasional visual sparkle
+          if (Math.random() < 0.5) spawnParticles(x, y, '#ffd166', 3);
+        }
+      }
+    }
+  }
+
+  // --- Waves ---
+  function currentSpawnInterval() {
+    return Math.max(0.25, ENEMY_BASE_SPAWN * Math.pow(0.85, wave - 1));
+  }
+  function updateWaves(dt) {
+    waveTime += dt;
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnEnemy();
+      // Sometimes spawn in bursts at higher waves
+      if (wave >= 3 && Math.random() < 0.3) spawnEnemy();
+      spawnTimer = currentSpawnInterval();
+    }
+    if (waveTime >= WAVE_DURATION) {
+      waveTime = 0;
+      wave++;
+      updateHUD();
+    }
+  }
+
+  // --- HUD ---
+  function updateHUD() {
+    hudCore.textContent = coreHp;
+    hudRes.textContent = resources;
+    hudWave.textContent = wave;
+  }
+
+  // --- Render ---
+  function render() {
+    const rect = stage.getBoundingClientRect();
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    // Grid background
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+
+    // Subtle grid lines
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= GRID_COLS; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * cellSize, 0);
+      ctx.lineTo(i * cellSize, GRID_ROWS * cellSize);
+      ctx.stroke();
+    }
+    for (let j = 0; j <= GRID_ROWS; j++) {
+      ctx.beginPath();
+      ctx.moveTo(0, j * cellSize);
+      ctx.lineTo(GRID_COLS * cellSize, j * cellSize);
+      ctx.stroke();
+    }
+
+    // Cells
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        const cell = grid[y][x];
+        const px = x * cellSize;
+        const py = y * cellSize;
+        if (cell.type === WALL) {
+          drawWall(px, py, cell);
+        } else if (cell.type === CORE) {
+          drawCore(px, py, x, y);
+        } else if (cell.type === NODE) {
+          drawNode(px, py, cell);
+        } else if (cell.type === MINER) {
+          drawMiner(px, py, cell);
+        }
+        if (cell.hitFlash > 0) {
+          ctx.fillStyle = `rgba(255,77,109,${cell.hitFlash})`;
+          ctx.fillRect(px, py, cellSize, cellSize);
+          cell.hitFlash = Math.max(0, cell.hitFlash - 0.04);
+        }
+      }
+    }
+
+    // Core glow pulse (drawn over the top for whole core area)
+    drawCoreGlow();
+
+    // Enemies
+    for (const e of enemies) {
+      drawEnemy(e);
+    }
+
+    // Particles
+    for (const p of particles) {
+      const a = 1 - p.age / p.life;
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.arc(p.x * cellSize, p.y * cellSize, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+  }
+
+  function drawWall(px, py, cell) {
+    const pad = 2;
+    const hpRatio = cell.hp / cell.maxHp;
+    const baseCol = [136, 146, 176];
+    const dmgCol = [255, 77, 109];
+    const r = Math.round(baseCol[0] * hpRatio + dmgCol[0] * (1 - hpRatio));
+    const g = Math.round(baseCol[1] * hpRatio + dmgCol[1] * (1 - hpRatio));
+    const b = Math.round(baseCol[2] * hpRatio + dmgCol[2] * (1 - hpRatio));
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(px + pad, py + pad, cellSize - pad * 2, cellSize - pad * 2);
+    // Inner stripe
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(px + pad, py + cellSize / 2 - 1, cellSize - pad * 2, 2);
+  }
+
+  function drawCore(px, py, gx, gy) {
+    ctx.fillStyle = '#0d253f';
+    ctx.fillRect(px, py, cellSize, cellSize);
+    // Core edge
+    ctx.strokeStyle = 'rgba(0,212,255,0.4)';
+    ctx.strokeRect(px + 0.5, py + 0.5, cellSize - 1, cellSize - 1);
+  }
+
+  function drawCoreGlow() {
+    // Draw a glowing core symbol at the center of the core area
+    const cx = (coreCenter.x + 0.5) * cellSize;
+    const cy = (coreCenter.y + 0.5) * cellSize;
+    const radius = cellSize * CORE_SIZE / 2;
+    const hpRatio = coreHp / CORE_MAX_HP;
+    const pulse = 1 + 0.08 * Math.sin(performance.now() / 300);
+
+    // Outer glow
+    const grad = ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, radius * 1.2 * pulse);
+    grad.addColorStop(0, 'rgba(0,212,255,0.5)');
+    grad.addColorStop(1, 'rgba(0,212,255,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.2 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Core
+    ctx.fillStyle = `rgba(0, 212, 255, ${0.4 + 0.4 * hpRatio})`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.55 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner bright
+    ctx.fillStyle = '#e8fbff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // HP ring
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
+    ctx.stroke();
+  }
+
+  function drawNode(px, py, cell) {
+    const cx = px + cellSize / 2;
+    const cy = py + cellSize / 2;
+    const r = cellSize * 0.35 * (0.6 + 0.4 * (cell.ore / NODE_MAX));
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r, cy);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,209,102,0.5)';
+    ctx.stroke();
+  }
+
+  function drawMiner(px, py, cell) {
+    const cx = px + cellSize / 2;
+    const cy = py + cellSize / 2;
+    const oreRatio = cell.ore / NODE_MAX;
+
+    // Dimmed node remnant underneath
+    const r = cellSize * 0.3 * (0.5 + 0.5 * oreRatio);
+    ctx.fillStyle = `rgba(255, 209, 102, ${0.25 + 0.2 * oreRatio})`;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r, cy);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Machine body
+    const half = cellSize * 0.28;
+    ctx.fillStyle = '#2a3a5c';
+    ctx.strokeStyle = '#7bd389';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(cx - half, cy - half, half * 2, half * 2);
+    ctx.strokeRect(cx - half, cy - half, half * 2, half * 2);
+
+    // Rotating gear teeth (animated)
+    const spin = (performance.now() / 600) % (Math.PI * 2);
+    const teeth = 6;
+    const innerR = cellSize * 0.11;
+    const outerR = cellSize * 0.19;
+    ctx.fillStyle = '#7bd389';
+    ctx.beginPath();
+    for (let i = 0; i < teeth * 2; i++) {
+      const angle = spin + (i * Math.PI) / teeth;
+      const radius = i % 2 === 0 ? outerR : innerR;
+      const tx = cx + Math.cos(angle) * radius;
+      const ty = cy + Math.sin(angle) * radius;
+      if (i === 0) ctx.moveTo(tx, ty);
+      else ctx.lineTo(tx, ty);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // HP bar at bottom of cell
+    const barW = cellSize - 4;
+    const barH = 3;
+    const hpRatio = cell.hp / cell.maxHp;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(px + 2, py + cellSize - barH - 2, barW, barH);
+    ctx.fillStyle = hpRatio > 0.5 ? '#7bd389' : hpRatio > 0.25 ? '#ffd166' : '#ff4d6d';
+    ctx.fillRect(px + 2, py + cellSize - barH - 2, barW * hpRatio, barH);
+  }
+
+  function drawEnemy(e) {
+    const x = e.x * cellSize;
+    const y = e.y * cellSize;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(e.angle);
+    // Trail
+    ctx.fillStyle = 'rgba(255,77,109,0.3)';
+    ctx.beginPath();
+    ctx.moveTo(-cellSize * 0.6, 0);
+    ctx.lineTo(-cellSize * 0.2, -cellSize * 0.15);
+    ctx.lineTo(-cellSize * 0.2, cellSize * 0.15);
+    ctx.closePath();
+    ctx.fill();
+    // Rocket body
+    ctx.fillStyle = '#ff4d6d';
+    ctx.beginPath();
+    ctx.moveTo(cellSize * 0.28, 0);
+    ctx.lineTo(-cellSize * 0.2, -cellSize * 0.14);
+    ctx.lineTo(-cellSize * 0.2, cellSize * 0.14);
+    ctx.closePath();
+    ctx.fill();
+    // Highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.fillRect(-cellSize * 0.05, -1, cellSize * 0.15, 2);
+    ctx.restore();
+  }
+
+  // --- Game loop ---
+  function startGame() {
+    reset();
+    running = true;
+    lastTs = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function gameOver() {
+    running = false;
+    finalWave.textContent = wave;
+    endScreen.classList.remove('hidden');
+  }
+
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    if (running) {
+      updateWaves(dt);
+      updateEnemies(dt);
+      updateMiners(dt);
+      updateParticles(dt);
+      updateHUD();
+    } else {
+      updateParticles(dt);
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Kick off render loop even before start so menu has animated core
+  resize();
+  newGrid();
+  lastTs = performance.now();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
